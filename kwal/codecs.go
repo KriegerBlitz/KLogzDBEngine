@@ -2,6 +2,8 @@ package kwal
 
 import (
 	"encoding/binary"
+	"errors"
+	"hash/crc32"
 	"os"
 )
 
@@ -40,17 +42,22 @@ func (b BinaryCodec) decode(file *os.File, offset int64) (record, int64, error) 
 	if err != nil {
 		return record{}, 0, err
 	}
-	success := false
-	defer func() {
-		if !success {
-			file.Close()
-		}
-	}()
+
+	checkSum := binary.LittleEndian.Uint32(buf[0:4])
 	op := operation(buf[opStart])
 	keySize := binary.LittleEndian.Uint16(buf[keySStart:valSStart])
 	valSize := binary.LittleEndian.Uint32(buf[valSStart:recHeaderSize])
 	keyOffset := offset + recHeaderSize
 	valOffset := keyOffset + int64(keySize)
+
+	val := make([]byte, valSize)
+	_, err = file.ReadAt(val, valOffset)
+	if err != nil {
+		return record{}, 0, err
+	}
+	if checkSum != crc32.ChecksumIEEE(val) {
+		return record{}, 0, errors.New("checksum error")
+	}
 
 	key := make([]byte, keySize)
 	_, err = file.ReadAt(key, keyOffset)
@@ -59,8 +66,11 @@ func (b BinaryCodec) decode(file *os.File, offset int64) (record, int64, error) 
 	}
 
 	next := valOffset + int64(valSize)
-	success = true
-	return record{string(key), op, valOffset, valSize}, next, nil
+	return record{
+		key:       string(key),
+		operation: op,
+		vOffset:   valOffset,
+		vSize:     valSize}, next, nil
 }
 
 type HtmlCodec struct{}
