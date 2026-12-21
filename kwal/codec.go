@@ -16,7 +16,8 @@ type Codec interface {
 
 //A record is key, operation, vOffset, vSize
 
-var ErrChecksum = errors.New("checksum mismatch. Your data is cooked frfr")
+var ErrChecksum = errors.New("checksum mismatch. Your data is corrupt")
+var ErrUnknownFlag = errors.New("unknown flag. Get a new version")
 
 type BinaryCodec struct{}
 
@@ -46,9 +47,10 @@ func (b BinaryCodec) decode(file *os.File, offset int64) (record, int64, error) 
 		return record{}, 0, err
 	}
 
-	checkSum := binary.LittleEndian.Uint32(buf[0:4])
-	checkSummer := crc32.NewIEEE() //Works like a writer
-	checkSummer.Write(buf[4:])     //There's no unhandled error, don't let the IDE LIE to you
+	checkSum := binary.LittleEndian.Uint32(buf[checkStart:flagStart])
+	checkSummer := crc32.NewIEEE()     //Works like a writer
+	checkSummer.Write(buf[flagStart:]) //There's no unhandled error, don't let the IDE LIE to you
+	flags := buf[flagStart]
 	op := operation(buf[opStart])
 	keySize := binary.LittleEndian.Uint16(buf[keySStart:valSStart])
 	valSize := binary.LittleEndian.Uint32(buf[valSStart:recHeaderSize])
@@ -74,6 +76,9 @@ func (b BinaryCodec) decode(file *os.File, offset int64) (record, int64, error) 
 	}
 	if checkSum != checkSummer.Sum32() {
 		return record{}, 0, ErrChecksum
+	}
+	if flags != 0 {
+		return record{}, 0, ErrUnknownFlag
 	}
 
 	return record{
