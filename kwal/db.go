@@ -7,9 +7,9 @@ import (
 
 type Database struct {
 	index map[string]indexEntry
-	AOL   *os.File
+	log   *os.File
 	codec Codec
-} //AOL entry: 12 bytes: checksum(4)/operation(1)/flags(1)/keylength(2)/vallength(4)
+} //AOL entry: 12 bytes: checksum(4)/flags(1)/operation(1)/keylength(2)/vallength(4)
 
 type indexEntry struct {
 	offset int64
@@ -23,6 +23,7 @@ type record struct {
 	vSize     uint32
 }
 
+// This thing is an enum.
 type operation uint8
 
 const (
@@ -38,23 +39,38 @@ func Open(path string, html bool) (*Database, error) {
 		return nil, err
 	}
 
+	//close the file if there is an error
+	success := false
+	defer func() {
+		if !success {
+			file.Close()
+		}
+	}()
+
+	//Create a new file if it didn't find one
 	info, err := file.Stat()
 	if err != nil {
-		file.Close()
 		return nil, err
 	}
 	if info.Size() == 0 {
+		var codec Codec
 		if html {
-			return &Database{index: make(map[string]indexEntry), codec: &HtmlCodec{}}, nil
+			codec = HtmlCodec{}
+		} else {
+			codec = BinaryCodec{}
 		}
-		return &Database{index: make(map[string]indexEntry), codec: &BinaryCodec{}}, nil
+		err = codec.initFile(file)
+		if err != nil {
+			return nil, err
+		}
+		success = true
+		return &Database{index: make(map[string]indexEntry), codec: codec, log: file}, nil
 	}
 
 	var codec Codec
 	buff := make([]byte, 16)
 	_, err = file.ReadAt(buff, 0)
 	if err != nil {
-		file.Close()
 		return nil, err
 
 	}
@@ -68,12 +84,11 @@ func Open(path string, html bool) (*Database, error) {
 	}
 
 	index := make(map[string]indexEntry)
-	offset := int64(16)
+	offset := codec.firstOffset()
 
 	for offset < info.Size() {
 		rec, next, err := codec.decode(file, offset)
 		if err != nil {
-			file.Close()
 			return nil, err
 		}
 		switch rec.operation {
@@ -87,9 +102,12 @@ func Open(path string, html bool) (*Database, error) {
 		default:
 			return nil, errors.New("unknown operation")
 		}
-
+		if next <= offset || next > info.Size() {
+			return nil, errors.New("Weird Offset")
+		}
 		offset = next
 	}
 
-	return &Database{index: index, AOL: file}, nil
+	success = true
+	return &Database{index: index, log: file, codec: codec}, nil
 }

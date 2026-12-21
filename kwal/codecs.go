@@ -1,32 +1,82 @@
 package kwal
 
-import "os"
+import (
+	"encoding/binary"
+	"os"
+)
 
 type Codec interface {
-	encode() ([]byte, error)
 	decode(file *os.File, offset int64) (record, int64, error)
+	initFile(file *os.File) error
+	firstOffset() int64
+}
+
+//A record is key, operation, vOffset, vSize
+
+type BinaryCodec struct{}
+
+const (
+	magic         string = "KLOGBNRYFILEV001" //MUST HAVE LENGTH 16! (not a factorial)
+	recHeaderSize        = 12
+	checkStart           = 0
+	flagStart            = 4
+	opStart              = 5
+	keySStart            = 6
+	valSStart            = 8
+)
+
+func (b BinaryCodec) firstOffset() int64 {
+	return 16
+}
+
+func (b BinaryCodec) initFile(file *os.File) error {
+	_, err := file.Write([]byte("KLOGBNRYFILEV001"))
+	return err
+}
+
+func (b BinaryCodec) decode(file *os.File, offset int64) (record, int64, error) {
+	buf := make([]byte, recHeaderSize)
+	_, err := file.ReadAt(buf, offset)
+	if err != nil {
+		return record{}, 0, err
+	}
+	success := false
+	defer func() {
+		if !success {
+			file.Close()
+		}
+	}()
+	op := operation(buf[opStart])
+	keySize := binary.LittleEndian.Uint16(buf[keySStart:valSStart])
+	valSize := binary.LittleEndian.Uint32(buf[valSStart:recHeaderSize])
+	keyOffset := offset + recHeaderSize
+	valOffset := keyOffset + int64(keySize)
+
+	key := make([]byte, keySize)
+	_, err = file.ReadAt(key, keyOffset)
+	if err != nil {
+		return record{}, 0, err
+	}
+
+	next := valOffset + int64(valSize)
+	success = true
+	return record{string(key), op, valOffset, valSize}, next, nil
 }
 
 type HtmlCodec struct{}
 
-func (h HtmlCodec) encode() ([]byte, error) {
+func (h HtmlCodec) firstOffset() int64 {
 	//TODO implement me
 	panic("implement me")
+}
+
+func (h HtmlCodec) initFile(file *os.File) error {
+	//TODO implement me
+	panic("implement me")
+	return nil
 }
 
 func (h HtmlCodec) decode(file *os.File, offset int64) (record, int64, error) {
-	//TODO implement me
-	panic("implement me")
-}
-
-type BinaryCodec struct{}
-
-func (b BinaryCodec) encode() ([]byte, error) {
-	//TODO implement me
-	panic("implement me")
-}
-
-func (b BinaryCodec) decode(file *os.File, offset int64) (record, int64, error) {
 	//TODO implement me
 	panic("implement me")
 }
