@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"hash/crc32"
+	"io"
 	"os"
 )
 
@@ -14,6 +15,8 @@ type Codec interface {
 }
 
 //A record is key, operation, vOffset, vSize
+
+var ErrChecksum = errors.New("checksum mismatch. Your data is cooked frfr")
 
 type BinaryCodec struct{}
 
@@ -44,28 +47,35 @@ func (b BinaryCodec) decode(file *os.File, offset int64) (record, int64, error) 
 	}
 
 	checkSum := binary.LittleEndian.Uint32(buf[0:4])
+	checkSummer := crc32.NewIEEE() //Works like a writer
+	checkSummer.Write(buf[4:])     //There's no unhandled error, don't let the IDE LIE to you
 	op := operation(buf[opStart])
 	keySize := binary.LittleEndian.Uint16(buf[keySStart:valSStart])
 	valSize := binary.LittleEndian.Uint32(buf[valSStart:recHeaderSize])
 	keyOffset := offset + recHeaderSize
 	valOffset := keyOffset + int64(keySize)
-
-	val := make([]byte, valSize)
-	_, err = file.ReadAt(val, valOffset)
-	if err != nil {
-		return record{}, 0, err
-	}
-	if checkSum != crc32.ChecksumIEEE(val) {
-		return record{}, 0, errors.New("checksum error")
-	}
+	next := valOffset + int64(valSize)
 
 	key := make([]byte, keySize)
 	_, err = file.ReadAt(key, keyOffset)
 	if err != nil {
 		return record{}, 0, err
 	}
+	checkSummer.Write(key)
 
-	next := valOffset + int64(valSize)
+	//Wanna see some black magic?
+	valueReader := io.NewSectionReader(file, valOffset, int64(valSize))
+	n, err := io.Copy(checkSummer, valueReader)
+	if err != nil {
+		return record{}, 0, err
+	}
+	if n != int64(valSize) {
+		return record{}, 0, io.ErrUnexpectedEOF
+	}
+	if checkSum != checkSummer.Sum32() {
+		return record{}, 0, ErrChecksum
+	}
+
 	return record{
 		key:       string(key),
 		operation: op,

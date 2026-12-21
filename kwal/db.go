@@ -32,6 +32,10 @@ const (
 	opDelete
 )
 
+var ErrFileFormat = errors.New("unknown file format")
+var ErrOperation = errors.New("unknown operation")
+var ErrOffsetMismatch = errors.New("weird offset")
+
 func Open(path string, html bool) (*Database, error) {
 	file, err := os.OpenFile(path, os.O_APPEND|os.O_RDWR|os.O_CREATE, 0600)
 	//last number is octal permissions, it means owner can read and write, no one else can do shit.
@@ -80,7 +84,7 @@ func Open(path string, html bool) (*Database, error) {
 	case "<!--KLOG:V001-->":
 		codec = HtmlCodec{}
 	default:
-		return nil, errors.New("unknown format")
+		return nil, ErrFileFormat
 	}
 
 	index := make(map[string]indexEntry)
@@ -100,10 +104,10 @@ func Open(path string, html bool) (*Database, error) {
 		case opDelete:
 			delete(index, rec.key)
 		default:
-			return nil, errors.New("unknown operation")
+			return nil, ErrOperation
 		}
 		if next <= offset || next > info.Size() {
-			return nil, errors.New("Weird Offset")
+			return nil, ErrOffsetMismatch
 		}
 		offset = next
 	}
