@@ -3,12 +3,14 @@ package kwal
 import (
 	"errors"
 	"os"
+	"sync"
 )
 
 type Database struct {
 	index map[string]indexEntry
 	log   *os.File
 	codec Codec
+	mutex sync.Mutex
 } //Append-Only-Log entry: 12 bytes: checksum(4)/flags(1)/operation(1)/keylength(2)/vallength(4)
 
 type indexEntry struct {

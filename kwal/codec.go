@@ -5,6 +5,7 @@ import (
 	"errors"
 	"hash/crc32"
 	"io"
+	"math"
 	"os"
 )
 
@@ -46,10 +47,26 @@ func (b BinaryCodec) initFile(file *os.File) error {
 }
 
 func (b BinaryCodec) encode(file *os.File, key string, val []byte, op operation, flags uint8) (int64, error) {
+	if len(key) > math.MaxUint16 {
+		return 0, ErrKeyTooBig
+	}
+	if int64(len(val)) > math.MaxUint32 {
+		return 0, ErrValueTooBig
+	}
 	offset, err := file.Seek(0, io.SeekEnd)
 	if err != nil {
 		return 0, err
 	}
+
+	success := false
+	defer func() {
+		if !success {
+			file.Truncate(offset)
+			//cut off the head if it messes up
+		}
+	}()
+
+	keyBytes := []byte(key)
 	h := crc32.NewIEEE()
 	buf := make([]byte, recHeaderSize)
 	buf[flagStart] = flags
@@ -57,14 +74,15 @@ func (b BinaryCodec) encode(file *os.File, key string, val []byte, op operation,
 	binary.LittleEndian.PutUint16(buf[keySStart:valSStart], uint16(len(key)))
 	binary.LittleEndian.PutUint32(buf[valSStart:recHeaderSize], uint32(len(val)))
 	h.Write(buf[flagStart:])
-	h.Write([]byte(key))
+	h.Write(keyBytes)
 	h.Write(val)
 	binary.LittleEndian.PutUint32(buf[:flagStart], h.Sum32())
+
 	_, err = file.Write(buf)
 	if err != nil {
 		return 0, err
 	}
-	_, err = file.Write([]byte(key))
+	_, err = file.Write(keyBytes)
 	if err != nil {
 		return 0, err
 	}
@@ -73,7 +91,8 @@ func (b BinaryCodec) encode(file *os.File, key string, val []byte, op operation,
 		return 0, err
 	}
 
-	return offset, nil
+	success = true
+	return offset + recHeaderSize + int64(len(key)), nil
 }
 
 func (b BinaryCodec) decode(file *os.File, offset int64) (record, int64, error) { //next, error
