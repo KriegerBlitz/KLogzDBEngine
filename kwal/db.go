@@ -10,7 +10,7 @@ type Database struct {
 	index map[string]indexEntry
 	log   *os.File
 	codec Codec
-	mutex sync.Mutex
+	mutex sync.RWMutex
 } //Append-Only-Log entry: 12 bytes: checksum(4)/flags(1)/operation(1)/keylength(2)/vallength(4)
 
 type indexEntry struct {
@@ -38,7 +38,7 @@ var (
 	ErrFileFormat     = errors.New("unknown file format")
 	ErrOperation      = errors.New("unknown operation")
 	ErrOffsetMismatch = errors.New("weird offset")
-	ErrInvalidKey     = errors.New("invalid key")
+	ErrInvalidKey     = errors.New("key not found")
 )
 
 func Open(path string, html bool) (*Database, error) {
@@ -121,19 +121,28 @@ func Open(path string, html bool) (*Database, error) {
 	return &Database{index: index, log: file, codec: codec}, nil
 }
 
-func (db *Database) Put(key string, value []byte) error {}
+func (db *Database) Put(key string, value []byte) error {
+	db.mutex.Lock()
+	defer db.mutex.Unlock()
+
+	offset, err := db.codec.encode(db.log, key, value, 1, 0)
+	if err != nil {
+		return err
+	}
+	err = db.log.Sync()
+	if err != nil {
+		return err
+	}
+	db.index[key] = indexEntry{offset: offset, size: uint32(len(value))}
+	return nil
+}
 
 func (db *Database) Get(key string) ([]byte, error) {
-	file := db.log
+	db.mutex.RLock()
+	defer db.mutex.RUnlock()
 	entry, exists := db.index[key]
 	if !exists {
 		return nil, ErrInvalidKey
 	}
-	val := make([]byte, entry.size)
-	_, err := file.ReadAt(val, entry.offset)
-	if err != nil {
-		file.Close()
-		return nil, err
-	}
-	return val, nil
+	return db.codec.getValue(db.log, entry)
 }

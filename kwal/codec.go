@@ -14,6 +14,7 @@ type Codec interface {
 	decode(file *os.File, offset int64) (record, int64, error)
 	initFile(file *os.File) error
 	firstOffset() int64
+	getValue(file *os.File, entry indexEntry) ([]byte, error)
 }
 
 //A record is key, operation, vOffset, vSize
@@ -44,6 +45,12 @@ func (b BinaryCodec) firstOffset() int64 {
 func (b BinaryCodec) initFile(file *os.File) error {
 	_, err := file.Write([]byte(magic))
 	return err
+}
+
+func (b BinaryCodec) getValue(file *os.File, entry indexEntry) ([]byte, error) {
+	val := make([]byte, entry.size)
+	_, err := file.ReadAt(val, entry.offset)
+	return val, err
 }
 
 func (b BinaryCodec) encode(file *os.File, key string, val []byte, op operation, flags uint8) (int64, error) {
@@ -144,6 +151,11 @@ func (b BinaryCodec) decode(file *os.File, offset int64) (record, int64, error) 
 }
 
 type HtmlCodec struct{}
+
+func (h HtmlCodec) getValue(file *os.File, entry indexEntry) ([]byte, error) {
+	//TODO implement me
+	panic("implement me")
+}
 
 func (h HtmlCodec) encode(file *os.File, key string, val []byte, op operation, flags uint8) (int64, error) {
 	//TODO implement me
