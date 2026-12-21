@@ -32,9 +32,12 @@ const (
 	opDelete
 )
 
-var ErrFileFormat = errors.New("unknown file format")
-var ErrOperation = errors.New("unknown operation")
-var ErrOffsetMismatch = errors.New("weird offset")
+var (
+	ErrFileFormat     = errors.New("unknown file format")
+	ErrOperation      = errors.New("unknown operation")
+	ErrOffsetMismatch = errors.New("weird offset")
+	ErrInvalidKey     = errors.New("invalid key")
+)
 
 func Open(path string, html bool) (*Database, error) {
 	file, err := os.OpenFile(path, os.O_APPEND|os.O_RDWR|os.O_CREATE, 0600)
@@ -114,4 +117,21 @@ func Open(path string, html bool) (*Database, error) {
 
 	success = true
 	return &Database{index: index, log: file, codec: codec}, nil
+}
+
+func (db *Database) Put(key string, value []byte) error {}
+
+func (db *Database) Get(key string) ([]byte, error) {
+	file := db.log
+	entry, exists := db.index[key]
+	if !exists {
+		return nil, ErrInvalidKey
+	}
+	val := make([]byte, entry.size)
+	_, err := file.ReadAt(val, entry.offset)
+	if err != nil {
+		file.Close()
+		return nil, err
+	}
+	return val, nil
 }

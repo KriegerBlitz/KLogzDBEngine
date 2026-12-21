@@ -9,6 +9,7 @@ import (
 )
 
 type Codec interface {
+	encode(file *os.File, key string, val []byte, op operation, flags uint8) (int64, error)
 	decode(file *os.File, offset int64) (record, int64, error)
 	initFile(file *os.File) error
 	firstOffset() int64
@@ -16,10 +17,12 @@ type Codec interface {
 
 //A record is key, operation, vOffset, vSize
 
-var ErrChecksum = errors.New("checksum mismatch. Your data is corrupt")
-var ErrUnknownFlag = errors.New("unknown flag. Get a new version")
-
-type BinaryCodec struct{}
+var (
+	ErrChecksum    = errors.New("checksum mismatch. Your data is corrupt")
+	ErrUnknownFlag = errors.New("unknown flag. Get a new version")
+	ErrKeyTooBig   = errors.New("key is too big")
+	ErrValueTooBig = errors.New("value is too big")
+)
 
 const (
 	magic         string = "KLOGBNRYFILEV001" //MUST HAVE LENGTH 16! (not a factorial)
@@ -31,16 +34,49 @@ const (
 	valSStart            = 8
 )
 
+type BinaryCodec struct{}
+
 func (b BinaryCodec) firstOffset() int64 {
 	return 16
 }
 
 func (b BinaryCodec) initFile(file *os.File) error {
-	_, err := file.Write([]byte("KLOGBNRYFILEV001"))
+	_, err := file.Write([]byte(magic))
 	return err
 }
 
-func (b BinaryCodec) decode(file *os.File, offset int64) (record, int64, error) {
+func (b BinaryCodec) encode(file *os.File, key string, val []byte, op operation, flags uint8) (int64, error) {
+	offset, err := file.Seek(0, io.SeekEnd)
+	if err != nil {
+		return 0, err
+	}
+	h := crc32.NewIEEE()
+	buf := make([]byte, recHeaderSize)
+	buf[flagStart] = flags
+	buf[opStart] = byte(op)
+	binary.LittleEndian.PutUint16(buf[keySStart:valSStart], uint16(len(key)))
+	binary.LittleEndian.PutUint32(buf[valSStart:recHeaderSize], uint32(len(val)))
+	h.Write(buf[flagStart:])
+	h.Write([]byte(key))
+	h.Write(val)
+	binary.LittleEndian.PutUint32(buf[:flagStart], h.Sum32())
+	_, err = file.Write(buf)
+	if err != nil {
+		return 0, err
+	}
+	_, err = file.Write([]byte(key))
+	if err != nil {
+		return 0, err
+	}
+	_, err = file.Write(val)
+	if err != nil {
+		return 0, err
+	}
+
+	return offset, nil
+}
+
+func (b BinaryCodec) decode(file *os.File, offset int64) (record, int64, error) { //next, error
 	buf := make([]byte, recHeaderSize)
 	_, err := file.ReadAt(buf, offset)
 	if err != nil {
@@ -89,6 +125,11 @@ func (b BinaryCodec) decode(file *os.File, offset int64) (record, int64, error) 
 }
 
 type HtmlCodec struct{}
+
+func (h HtmlCodec) encode(file *os.File, key string, val []byte, op operation, flags uint8) (int64, error) {
+	//TODO implement me
+	panic("implement me")
+}
 
 func (h HtmlCodec) firstOffset() int64 {
 	//TODO implement me
