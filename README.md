@@ -25,7 +25,7 @@ To render this in human-readable form, literally all you have to do is change
 .klog to .html and double-click.
 
 Not even mentioning the selling point, THE FUCKING MULTIVERSE TIME TRAVEL
-I got the idea from playing this game, 5D chess with multiverse time travel
+I got the idea from playing this game, 5D chess with multiverse timeStamp travel
 
 
 Okay, so it's a bit derivative, but it's not like I stole the source code.

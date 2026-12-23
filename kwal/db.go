@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"sync"
+	"time"
 )
 
 type Database struct {
@@ -26,6 +27,7 @@ type record struct {
 	vOffset   int64
 	vSize     uint32
 	parent    int64
+	timestamp int64
 }
 
 // This thing is an enum.
@@ -147,7 +149,7 @@ func (db *Database) Put(key string, value []byte) error {
 	db.mutex.Lock()
 	defer db.mutex.Unlock()
 
-	offset, err := db.codec.encode(db.log, key, value, 1, 0, db.position)
+	offset, err := db.codec.encode(db.log, key, value, 1, 0, db.position, time.Now().UnixNano())
 	if err != nil {
 		return err
 	}

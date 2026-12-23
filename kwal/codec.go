@@ -10,8 +10,8 @@ import (
 )
 
 type Codec interface {
-	encode(file *os.File, key string, val []byte, op operation, flags uint8, parent int64) (int64, error)
-	decode(file *os.File, offset int64) (rec record, valPos int64, er error)
+	encode(file *os.File, key string, val []byte, op operation, flags uint8, parent int64, timeStamp int64) (int64, error)
+	decode(file *os.File, offset int64) (rec record, nextPos int64, er error)
 	initFile(file *os.File) error
 	firstOffset() int64
 	getValue(file *os.File, entry indexEntry) ([]byte, error)
@@ -57,7 +57,7 @@ func (b BinaryCodec) getValue(file *os.File, entry indexEntry) ([]byte, error) {
 	return val, err
 }
 
-func (b BinaryCodec) encode(file *os.File, key string, val []byte, op operation, flags uint8, parent int64) (vOff int64, err error) {
+func (b BinaryCodec) encode(file *os.File, key string, val []byte, op operation, flags uint8, parent int64, timeStamp int64) (vOff int64, err error) {
 	if len(key) > math.MaxUint16 {
 		return 0, ErrKeyTooBig
 	}
@@ -86,6 +86,7 @@ func (b BinaryCodec) encode(file *os.File, key string, val []byte, op operation,
 	binary.LittleEndian.PutUint16(buf[keySStart:valSStart], uint16(len(key)))
 	binary.LittleEndian.PutUint32(buf[valSStart:parOffstart], uint32(len(val)))
 	binary.LittleEndian.PutUint64(buf[parOffstart:clockStart], uint64(parent))
+	binary.LittleEndian.PutUint64(buf[clockStart:clockStart+8], uint64(timeStamp))
 	bc.Write(keyBytes)
 	bc.Write(val)
 	//checksum eats key and value
@@ -135,6 +136,7 @@ func (b BinaryCodec) decode(file *os.File, offset int64) (record, int64, error) 
 	keySize := binary.LittleEndian.Uint16(buf[keySStart:valSStart])
 	valSize := binary.LittleEndian.Uint32(buf[valSStart:parOffstart])
 	parent := int64(binary.LittleEndian.Uint64(buf[parOffstart:clockStart]))
+	timeStamp := int64(binary.LittleEndian.Uint64(buf[clockStart : clockStart+8]))
 	keyOffset := offset + recHeaderSize
 	valOffset := keyOffset + int64(keySize)
 	next := valOffset + int64(valSize)
@@ -170,7 +172,8 @@ func (b BinaryCodec) decode(file *os.File, offset int64) (record, int64, error) 
 		operation: op,
 		vOffset:   valOffset,
 		vSize:     valSize,
-		parent:    parent}, next, nil
+		parent:    parent,
+		timestamp: timeStamp}, next, nil
 }
 
 type HtmlCodec struct{}
@@ -180,7 +183,7 @@ func (h HtmlCodec) getValue(file *os.File, entry indexEntry) ([]byte, error) {
 	panic("implement me")
 }
 
-func (h HtmlCodec) encode(file *os.File, key string, val []byte, op operation, flags uint8, parent int64) (int64, error) {
+func (h HtmlCodec) encode(file *os.File, key string, val []byte, op operation, flags uint8, parent int64, timeStamp int64) (int64, error) {
 	//TODO implement me
 	panic("implement me")
 }
