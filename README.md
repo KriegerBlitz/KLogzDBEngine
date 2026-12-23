@@ -18,9 +18,11 @@ Basically, how .kwal works is the file header is this:
 <!--Note that there's no /div-->
 ```
 
-html doesn't technically require me to close the last div, so I can make the file append-only.
+html doesn't technically require me to close the last div, so I can make the 
+file append-only.
 
-To render this in human-readable form, literally all you have to do is change .klog to .html and double-click.
+To render this in human-readable form, literally all you have to do is change 
+.klog to .html and double-click.
 
 Not even mentioning the selling point, THE FUCKING MULTIVERSE TIME TRAVEL
 I got the idea from playing this game, 5D chess with multiverse time travel
@@ -30,8 +32,12 @@ Okay, so it's a bit derivative, but it's not like I stole the source code.
 Plus, this could probably have some sort of use, maybe.
 
 How it'll work:
-A 'put' record has three bits: The key, the value, and a pointer to the old value. If the pointer is a certain value the
-old one doesn't exist. So you can literally reverse a particular key to its previous value as much as you want, without
-even a command. It can just be a feature of the viewer.
+A 'put' record has three bits: The key, the value, and a pointer to the parent rec. 
+If the pointer is a certain value the old one doesn't exist. So you can literally 
+reverse a particular key to its previous value as much as you want, without even a 
+command. It can just be a feature of the viewer.
+
+A 'jmp' record lets u move ur 'pointer', so to speak, to any previous record. Any
+changes you make will be in a SEPARATE UNIVERSE!!
 
 This obviously doesn't support compaction, so it only works on small DBs.

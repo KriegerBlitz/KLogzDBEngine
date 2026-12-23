@@ -10,8 +10,8 @@ import (
 )
 
 type Codec interface {
-	encode(file *os.File, key string, val []byte, op operation, flags uint8) (int64, error)
-	decode(file *os.File, offset int64) (record, int64, error)
+	encode(file *os.File, key string, val []byte, op operation, flags uint8, parent int64) (int64, error)
+	decode(file *os.File, offset int64) (rec record, valPos int64, er error)
 	initFile(file *os.File) error
 	firstOffset() int64
 	getValue(file *os.File, entry indexEntry) ([]byte, error)
@@ -27,13 +27,17 @@ var (
 )
 
 const (
-	magic         string = "KLOGBNRYFILEV001" //MUST HAVE LENGTH 16! (not a factorial)
-	recHeaderSize        = 12
-	checkStart           = 0
-	flagStart            = 4
-	opStart              = 5
-	keySStart            = 6
-	valSStart            = 8
+	magic          string = "KLOGBNRYFILEV002" //MUST HAVE LENGTH 16! (not a factorial)
+	htmlmagic      string = "<!--KLOG:V001-->"
+	recHeaderSize         = 32
+	headCheckStart        = 0
+	checkStart            = 4
+	flagStart             = 8
+	opStart               = 9
+	keySStart             = 10
+	valSStart             = 12
+	parOffstart           = 16
+	clockStart            = 24
 )
 
 type BinaryCodec struct{}
@@ -53,7 +57,7 @@ func (b BinaryCodec) getValue(file *os.File, entry indexEntry) ([]byte, error) {
 	return val, err
 }
 
-func (b BinaryCodec) encode(file *os.File, key string, val []byte, op operation, flags uint8) (vOff int64, err error) {
+func (b BinaryCodec) encode(file *os.File, key string, val []byte, op operation, flags uint8, parent int64) (vOff int64, err error) {
 	if len(key) > math.MaxUint16 {
 		return 0, ErrKeyTooBig
 	}
@@ -74,16 +78,21 @@ func (b BinaryCodec) encode(file *os.File, key string, val []byte, op operation,
 	}()
 
 	keyBytes := []byte(key)
-	h := crc32.NewIEEE()
+	bc := crc32.NewIEEE() //body checksum
+	hc := crc32.NewIEEE() //head checksum
 	buf := make([]byte, recHeaderSize)
 	buf[flagStart] = flags
 	buf[opStart] = byte(op)
 	binary.LittleEndian.PutUint16(buf[keySStart:valSStart], uint16(len(key)))
-	binary.LittleEndian.PutUint32(buf[valSStart:recHeaderSize], uint32(len(val)))
-	h.Write(buf[flagStart:])
-	h.Write(keyBytes)
-	h.Write(val)
-	binary.LittleEndian.PutUint32(buf[:flagStart], h.Sum32())
+	binary.LittleEndian.PutUint32(buf[valSStart:parOffstart], uint32(len(val)))
+	binary.LittleEndian.PutUint64(buf[parOffstart:clockStart], uint64(parent))
+	bc.Write(keyBytes)
+	bc.Write(val)
+	//checksum eats key and value
+	binary.LittleEndian.PutUint32(buf[checkStart:flagStart], bc.Sum32())
+	hc.Write(buf[checkStart:])
+	//big checksum eats little checksum and rest of header
+	binary.LittleEndian.PutUint32(buf[headCheckStart:checkStart], hc.Sum32())
 
 	_, err = file.Write(buf)
 	if err != nil {
@@ -112,13 +121,20 @@ func (b BinaryCodec) decode(file *os.File, offset int64) (record, int64, error) 
 		return record{}, 0, err
 	}
 
+	headSum := binary.LittleEndian.Uint32(buf[headCheckStart:checkStart])
+	headChecker := crc32.NewIEEE()
+	headChecker.Write(buf[checkStart:])
+	if headSum != headChecker.Sum32() {
+		return record{}, 0, ErrChecksum
+	}
+
 	checkSum := binary.LittleEndian.Uint32(buf[checkStart:flagStart])
-	checkSummer := crc32.NewIEEE()     //Works like a writer
-	checkSummer.Write(buf[flagStart:]) //There's no unhandled error, don't let the IDE LIE to you
+	checkSummer := crc32.NewIEEE() //Works like a writer
 	flags := buf[flagStart]
 	op := operation(buf[opStart])
 	keySize := binary.LittleEndian.Uint16(buf[keySStart:valSStart])
-	valSize := binary.LittleEndian.Uint32(buf[valSStart:recHeaderSize])
+	valSize := binary.LittleEndian.Uint32(buf[valSStart:parOffstart])
+	parent := int64(binary.LittleEndian.Uint64(buf[parOffstart:clockStart]))
 	keyOffset := offset + recHeaderSize
 	valOffset := keyOffset + int64(keySize)
 	next := valOffset + int64(valSize)
@@ -153,7 +169,8 @@ func (b BinaryCodec) decode(file *os.File, offset int64) (record, int64, error) 
 		key:       string(key),
 		operation: op,
 		vOffset:   valOffset,
-		vSize:     valSize}, next, nil
+		vSize:     valSize,
+		parent:    parent}, next, nil
 }
 
 type HtmlCodec struct{}
@@ -163,7 +180,7 @@ func (h HtmlCodec) getValue(file *os.File, entry indexEntry) ([]byte, error) {
 	panic("implement me")
 }
 
-func (h HtmlCodec) encode(file *os.File, key string, val []byte, op operation, flags uint8) (int64, error) {
+func (h HtmlCodec) encode(file *os.File, key string, val []byte, op operation, flags uint8, parent int64) (int64, error) {
 	//TODO implement me
 	panic("implement me")
 }

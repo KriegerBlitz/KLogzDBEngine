@@ -8,11 +8,12 @@ import (
 )
 
 type Database struct {
-	index map[string]indexEntry
-	log   *os.File
-	codec Codec
-	mutex sync.RWMutex
-} //Append-Only-Log entry: 12 bytes: checksum(4)/flags(1)/operation(1)/keylength(2)/vallength(4)
+	index    map[string]indexEntry
+	log      *os.File
+	codec    Codec
+	mutex    sync.RWMutex
+	position int64 //0 initialized at birth
+}
 
 type indexEntry struct {
 	offset int64
@@ -24,6 +25,7 @@ type record struct {
 	operation operation
 	vOffset   int64
 	vSize     uint32
+	parent    int64
 }
 
 // This thing is an enum.
@@ -40,6 +42,7 @@ var (
 	ErrOperation      = errors.New("unknown operation")
 	ErrOffsetMismatch = errors.New("weird offset")
 	ErrInvalidKey     = errors.New("key not found")
+	ErrInvalidParent  = errors.New("invalid parent")
 )
 
 func Open(path string, html bool) (*Database, error) {
@@ -85,9 +88,9 @@ func Open(path string, html bool) (*Database, error) {
 
 	}
 	switch string(buff) {
-	case "KLOGBNRYFILEV001":
+	case magic:
 		codec = BinaryCodec{}
-	case "<!--KLOG:V001-->":
+	case htmlmagic:
 		codec = HtmlCodec{}
 	default:
 		return nil, ErrFileFormat
@@ -95,6 +98,7 @@ func Open(path string, html bool) (*Database, error) {
 
 	index := make(map[string]indexEntry)
 	offset := codec.firstOffset()
+	par := int64(0)
 
 	for offset < info.Size() {
 		rec, next, err := codec.decode(file, offset)
@@ -112,6 +116,11 @@ func Open(path string, html bool) (*Database, error) {
 		if err != nil {
 			return nil, err
 		}
+
+		if rec.parent >= offset || rec.parent < 0 {
+			return nil, ErrInvalidParent
+		}
+
 		if next <= offset || next > info.Size() {
 			return nil, ErrOffsetMismatch
 		}
@@ -126,18 +135,19 @@ func Open(path string, html bool) (*Database, error) {
 		default:
 			return nil, ErrOperation
 		}
+		par = offset
 		offset = next
 	}
 
 	success = true
-	return &Database{index: index, log: file, codec: codec}, nil
+	return &Database{index: index, log: file, codec: codec, position: par}, nil
 }
 
 func (db *Database) Put(key string, value []byte) error {
 	db.mutex.Lock()
 	defer db.mutex.Unlock()
 
-	offset, err := db.codec.encode(db.log, key, value, 1, 0)
+	offset, err := db.codec.encode(db.log, key, value, 1, 0, db.position)
 	if err != nil {
 		return err
 	}
@@ -146,6 +156,7 @@ func (db *Database) Put(key string, value []byte) error {
 		return err
 	}
 	db.index[key] = indexEntry{offset: offset, size: uint32(len(value))}
+	db.position = offset - recHeaderSize - int64(len(key))
 	return nil
 }
 
