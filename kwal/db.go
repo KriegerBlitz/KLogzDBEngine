@@ -37,6 +37,7 @@ const (
 	opInvalid operation = iota
 	opInsert
 	opDelete
+	opUpdate
 )
 
 var (
@@ -134,6 +135,7 @@ func Open(path string, html bool) (*Database, error) {
 			}
 		case opDelete:
 			delete(index, rec.key)
+		case opUpdate: //Do nothing
 		default:
 			return nil, ErrOperation
 		}
@@ -149,7 +151,7 @@ func (db *Database) Put(key string, value []byte) error {
 	db.mutex.Lock()
 	defer db.mutex.Unlock()
 
-	offset, err := db.codec.encode(db.log, key, value, 1, 0, db.position, time.Now().UnixNano())
+	offset, pos, err := db.codec.encode(db.log, key, value, opInsert, 0, db.position, time.Now().UnixNano())
 	if err != nil {
 		return err
 	}
@@ -157,8 +159,8 @@ func (db *Database) Put(key string, value []byte) error {
 	if err != nil {
 		return err
 	}
+	db.position = pos
 	db.index[key] = indexEntry{offset: offset, size: uint32(len(value))}
-	db.position = offset - recHeaderSize - int64(len(key))
 	return nil
 }
 
@@ -170,4 +172,24 @@ func (db *Database) Get(key string) ([]byte, error) {
 		return nil, ErrInvalidKey
 	}
 	return db.codec.getValue(db.log, entry)
+}
+
+func (db *Database) Del(key string) error {
+	db.mutex.Lock()
+	defer db.mutex.Unlock()
+	_, exists := db.index[key]
+	if !exists {
+		return ErrInvalidKey
+	}
+	_, pos, err := db.codec.encode(db.log, key, nil, opDelete, 0, db.position, time.Now().UnixNano())
+	if err != nil {
+		return err
+	}
+	err = db.log.Sync()
+	if err != nil {
+		return err
+	}
+	delete(db.index, key)
+	db.position = pos
+	return nil
 }
