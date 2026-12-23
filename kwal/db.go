@@ -2,6 +2,7 @@ package kwal
 
 import (
 	"errors"
+	"io"
 	"os"
 	"sync"
 )
@@ -97,8 +98,22 @@ func Open(path string, html bool) (*Database, error) {
 
 	for offset < info.Size() {
 		rec, next, err := codec.decode(file, offset)
+		if errors.Is(err, io.ErrUnexpectedEOF) {
+			err = file.Truncate(offset)
+			if err != nil {
+				return nil, err
+			}
+			err = file.Sync()
+			if err != nil {
+				return nil, err
+			}
+			break
+		}
 		if err != nil {
 			return nil, err
+		}
+		if next <= offset || next > info.Size() {
+			return nil, ErrOffsetMismatch
 		}
 		switch rec.operation {
 		case opInsert:
@@ -110,9 +125,6 @@ func Open(path string, html bool) (*Database, error) {
 			delete(index, rec.key)
 		default:
 			return nil, ErrOperation
-		}
-		if next <= offset || next > info.Size() {
-			return nil, ErrOffsetMismatch
 		}
 		offset = next
 	}

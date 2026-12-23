@@ -53,7 +53,7 @@ func (b BinaryCodec) getValue(file *os.File, entry indexEntry) ([]byte, error) {
 	return val, err
 }
 
-func (b BinaryCodec) encode(file *os.File, key string, val []byte, op operation, flags uint8) (int64, error) {
+func (b BinaryCodec) encode(file *os.File, key string, val []byte, op operation, flags uint8) (vOff int64, err error) {
 	if len(key) > math.MaxUint16 {
 		return 0, ErrKeyTooBig
 	}
@@ -68,7 +68,7 @@ func (b BinaryCodec) encode(file *os.File, key string, val []byte, op operation,
 	success := false
 	defer func() {
 		if !success {
-			file.Truncate(offset)
+			err = errors.Join(err, file.Truncate(offset))
 			//cut off the head if it messes up
 		}
 	}()
@@ -105,6 +105,9 @@ func (b BinaryCodec) encode(file *os.File, key string, val []byte, op operation,
 func (b BinaryCodec) decode(file *os.File, offset int64) (record, int64, error) { //next, error
 	buf := make([]byte, recHeaderSize)
 	_, err := file.ReadAt(buf, offset)
+	if err == io.EOF {
+		return record{}, 0, io.ErrUnexpectedEOF
+	}
 	if err != nil {
 		return record{}, 0, err
 	}
@@ -122,6 +125,9 @@ func (b BinaryCodec) decode(file *os.File, offset int64) (record, int64, error) 
 
 	key := make([]byte, keySize)
 	_, err = file.ReadAt(key, keyOffset)
+	if err == io.EOF {
+		return record{}, 0, io.ErrUnexpectedEOF
+	}
 	if err != nil {
 		return record{}, 0, err
 	}

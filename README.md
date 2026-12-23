@@ -1,5 +1,37 @@
 # kwal
 
-A bitcask-style database engine with an append only WAL. Compatible with SQL.
+A bitcask-style database engine with an append only WAL. For now, it can do get and put with a binary codec. An html codec with a special parser is planned. Await it, ye heathens.
 
-The WAL IS the persistent storage, in addition to a .kdb file which is updated whenever the WAL gets too long. This is the bitcask-style.
+Basically, how .kwal works is the file header is this:
+```
+<!--KLOG:V001-->
+<!DOCTYPE html>
+<html>
+<head>
+    <script>
+        // Viewer and WAL parser
+    </script>
+</head>
+<body>
+<div id="wal" hidden>
+(base64 encoded WAL data)
+<!--Note that there's no /div-->
+```
+
+html doesn't technically require me to close the last div, so I can make the file append-only.
+
+To render this in human-readable form, literally all you have to do is change .klog to .html and double-click.
+
+Not even mentioning the selling point, THE FUCKING MULTIVERSE TIME TRAVEL
+I got the idea from playing this game, 5D chess with multiverse time travel
+
+
+Okay, so it's a bit derivative, but it's not like I stole the source code.
+Plus, this could probably have some sort of use, maybe.
+
+How it'll work:
+A 'put' record has three bits: The key, the value, and a pointer to the old value. If the pointer is a certain value the
+old one doesn't exist. So you can literally reverse a particular key to its previous value as much as you want, without
+even a command. It can just be a feature of the viewer.
+
+This obviously doesn't support compaction, so it only works on small DBs.
