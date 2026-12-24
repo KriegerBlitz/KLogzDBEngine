@@ -24,7 +24,7 @@ file append-only.
 To render this in human-readable form, literally all you have to do is change 
 .klog to .html and double-click.
 
-Not even mentioning the selling point, THE FUCKING MULTIVERSE TIME TRAVEL
+Not even mentioning the selling point, THE MULTIVERSE TIME TRAVEL
 I got the idea from playing this game, 5D chess with multiverse timeStamp travel
 
 

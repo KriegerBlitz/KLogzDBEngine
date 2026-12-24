@@ -7,6 +7,7 @@ import (
 	"io"
 	"math"
 	"os"
+	"sync"
 )
 
 type Codec interface {
@@ -27,9 +28,9 @@ var (
 )
 
 const (
-	magic          string = "KLOGBNRYFILEV002" //MUST HAVE LENGTH 16! (not a factorial)
+	magic          string = "KLOGBNRYFILEV003" //MUST HAVE LENGTH 16! (not a factorial)
 	htmlmagic      string = "<!--KLOG:V001-->"
-	recHeaderSize         = 32
+	recHeaderSize         = 40
 	headCheckStart        = 0
 	checkStart            = 4
 	flagStart             = 8
@@ -38,7 +39,16 @@ const (
 	valSStart             = 12
 	parOffstart           = 16
 	clockStart            = 24
+	oldValStart           = 32
 )
+
+// Reused by decode, so that checking a value doesn't allocate a new buffer every time.
+var copyBuffers = sync.Pool{
+	New: func() any {
+		buf := make([]byte, 32*1024)
+		return &buf
+	},
+}
 
 type BinaryCodec struct{}
 
@@ -153,7 +163,9 @@ func (b BinaryCodec) decode(file *os.File, offset int64) (record, int64, error) 
 
 	//Wanna see some black magic?
 	valueReader := io.NewSectionReader(file, valOffset, int64(valSize))
-	n, err := io.Copy(checkSummer, valueReader)
+	copyBuf := copyBuffers.Get().(*[]byte)
+	n, err := io.CopyBuffer(checkSummer, valueReader, *copyBuf)
+	copyBuffers.Put(copyBuf)
 	if err != nil {
 		return record{}, 0, err
 	}

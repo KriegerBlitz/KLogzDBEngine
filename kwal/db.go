@@ -193,3 +193,9 @@ func (db *Database) Del(key string) error {
 	db.position = pos
 	return nil
 }
+
+func (db *Database) Close() error {
+	db.mutex.Lock()
+	defer db.mutex.Unlock()
+	return db.log.Close()
+}
