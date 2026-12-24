@@ -11,7 +11,9 @@ import (
 )
 
 type Codec interface {
-	encode(file *os.File, key string, val []byte, op operation, flags uint8, parent int64, timeStamp int64) (int64, int64, error)
+	// encode returns the finished record, and where the value starts inside it. It doesn't touch the file.
+	// It ignores rec.vOffset and rec.vSize. Only decode fills those in.
+	encode(rec record, val []byte, flags uint8) (buff []byte, valStart int64, err error)
 	decode(file *os.File, offset int64) (rec record, nextPos int64, er error)
 	initFile(file *os.File) error
 	firstOffset() int64
@@ -39,7 +41,7 @@ const (
 	valSStart             = 12
 	parOffstart           = 16
 	clockStart            = 24
-	oldValStart           = 32
+	oldRecStart           = 32
 )
 
 // Reused by decode, so that checking a value doesn't allocate a new buffer every time.
@@ -67,59 +69,32 @@ func (b BinaryCodec) getValue(file *os.File, entry indexEntry) ([]byte, error) {
 	return val, err
 }
 
-func (b BinaryCodec) encode(file *os.File, key string, val []byte, op operation, flags uint8, parent int64, timeStamp int64) (vOff int64, pos int64, err error) {
-	if len(key) > math.MaxUint16 {
-		return 0, 0, ErrKeyTooBig
+func (b BinaryCodec) encode(rec record, val []byte, flags uint8) (buff []byte, valStart int64, err error) {
+	if len(rec.key) > math.MaxUint16 {
+		return nil, 0, ErrKeyTooBig
 	}
 	if int64(len(val)) > math.MaxUint32 {
-		return 0, 0, ErrValueTooBig
-	}
-	offset, err := file.Seek(0, io.SeekEnd)
-	if err != nil {
-		return 0, 0, err
+		return nil, 0, ErrValueTooBig
 	}
 
-	success := false
-	defer func() {
-		if !success {
-			err = errors.Join(err, file.Truncate(offset))
-			//cut off the head if it messes up
-		}
-	}()
+	keyEnd := recHeaderSize + len(rec.key)
+	buff = make([]byte, keyEnd+len(val))
+	copy(buff[recHeaderSize:], rec.key)
+	copy(buff[keyEnd:], val)
 
-	keyBytes := []byte(key)
-	bc := crc32.NewIEEE() //body checksum
-	hc := crc32.NewIEEE() //head checksum
-	buf := make([]byte, recHeaderSize)
-	buf[flagStart] = flags
-	buf[operStart] = byte(op)
-	binary.LittleEndian.PutUint16(buf[keySStart:valSStart], uint16(len(key)))
-	binary.LittleEndian.PutUint32(buf[valSStart:parOffstart], uint32(len(val)))
-	binary.LittleEndian.PutUint64(buf[parOffstart:clockStart], uint64(parent))
-	binary.LittleEndian.PutUint64(buf[clockStart:clockStart+8], uint64(timeStamp))
-	bc.Write(keyBytes)
-	bc.Write(val)
-	//checksum eats key and value
-	binary.LittleEndian.PutUint32(buf[checkStart:flagStart], bc.Sum32())
-	hc.Write(buf[checkStart:])
-	//big checksum eats little checksum and rest of header
-	binary.LittleEndian.PutUint32(buf[headCheckStart:checkStart], hc.Sum32())
+	buff[flagStart] = flags
+	buff[operStart] = byte(rec.operation)
+	binary.LittleEndian.PutUint16(buff[keySStart:valSStart], uint16(len(rec.key)))
+	binary.LittleEndian.PutUint32(buff[valSStart:parOffstart], uint32(len(val)))
+	binary.LittleEndian.PutUint64(buff[parOffstart:clockStart], uint64(rec.parent))
+	binary.LittleEndian.PutUint64(buff[clockStart:oldRecStart], uint64(rec.timestamp))
+	binary.LittleEndian.PutUint64(buff[oldRecStart:recHeaderSize], uint64(rec.oldRecPos))
 
-	_, err = file.Write(buf)
-	if err != nil {
-		return 0, 0, err
-	}
-	_, err = file.Write(keyBytes)
-	if err != nil {
-		return 0, 0, err
-	}
-	_, err = file.Write(val)
-	if err != nil {
-		return 0, 0, err
-	}
+	//i don't need the objects anymore
+	binary.LittleEndian.PutUint32(buff[checkStart:flagStart], crc32.ChecksumIEEE(buff[recHeaderSize:]))
+	binary.LittleEndian.PutUint32(buff[headCheckStart:checkStart], crc32.ChecksumIEEE(buff[checkStart:recHeaderSize]))
 
-	success = true
-	return offset + recHeaderSize + int64(len(key)), offset, nil
+	return buff, int64(keyEnd), nil
 }
 
 func (b BinaryCodec) decode(file *os.File, offset int64) (record, int64, error) { //next, error
@@ -147,6 +122,7 @@ func (b BinaryCodec) decode(file *os.File, offset int64) (record, int64, error) 
 	valSize := binary.LittleEndian.Uint32(buf[valSStart:parOffstart])
 	parent := int64(binary.LittleEndian.Uint64(buf[parOffstart:clockStart]))
 	timeStamp := int64(binary.LittleEndian.Uint64(buf[clockStart : clockStart+8]))
+	oldRecPos := int64(binary.LittleEndian.Uint64(buf[oldRecStart:recHeaderSize]))
 	keyOffset := offset + recHeaderSize
 	valOffset := keyOffset + int64(keySize)
 	next := valOffset + int64(valSize)
@@ -185,7 +161,8 @@ func (b BinaryCodec) decode(file *os.File, offset int64) (record, int64, error) 
 		vOffset:   valOffset,
 		vSize:     valSize,
 		parent:    parent,
-		timestamp: timeStamp}, next, nil
+		timestamp: timeStamp,
+		oldRecPos: oldRecPos}, next, nil
 }
 
 type HtmlCodec struct{}
@@ -195,7 +172,7 @@ func (h HtmlCodec) getValue(file *os.File, entry indexEntry) ([]byte, error) {
 	panic("implement me")
 }
 
-func (h HtmlCodec) encode(file *os.File, key string, val []byte, op operation, flags uint8, parent int64, timeStamp int64) (int64, int64, error) {
+func (h HtmlCodec) encode(rec record, val []byte, flags uint8) (buff []byte, valStart int64, err error) {
 	//TODO implement me
 	panic("implement me")
 }

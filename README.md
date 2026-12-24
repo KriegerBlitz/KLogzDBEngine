@@ -2,6 +2,16 @@
 
 A bitcask-style database engine with an append only WAL. For now, it can do get and put with a binary codec. An html codec with a special parser is planned. Await it, ye heathens.
 
+Testing: As of now, db is immune to any-byte corruption. It will also refuse to write to a file of the wrong
+version or of a different format. This is verified by TestVerifyCorruption in db_test.go
+
+Also, it can handle a crash at any point during a write. Two checksums really helps with that. Although 8 
+bytes on a record header for checksums does seem excessive, the first one ensures the header can be trusted,
+and the second one ensures the value isn't corrupt. The checksums are also cannibalistic, which is fine.
+This part is verified by TestRecoversFromTornWrite. The safety, not the cannibalism.
+
+## Future Plans:
+
 Basically, how .kwal works is the file header is this:
 ```
 <!--KLOG:V001-->

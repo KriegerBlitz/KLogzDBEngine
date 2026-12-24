@@ -17,8 +17,9 @@ type Database struct {
 }
 
 type indexEntry struct {
-	offset int64
-	size   uint32
+	offset    int64
+	size      uint32
+	recOffset int64
 }
 
 type record struct {
@@ -28,6 +29,7 @@ type record struct {
 	vSize     uint32
 	parent    int64
 	timestamp int64
+	oldRecPos int64 //Used for time travel
 }
 
 // This thing is an enum.
@@ -130,8 +132,9 @@ func Open(path string, html bool) (*Database, error) {
 		switch rec.operation {
 		case opInsert:
 			index[rec.key] = indexEntry{
-				offset: rec.vOffset,
-				size:   rec.vSize,
+				offset:    rec.vOffset,
+				size:      rec.vSize,
+				recOffset: offset,
 			}
 		case opDelete:
 			delete(index, rec.key)
@@ -147,20 +150,54 @@ func Open(path string, html bool) (*Database, error) {
 	return &Database{index: index, log: file, codec: codec, position: par}, nil
 }
 
+func (db *Database) appendRecord(op operation, key string, value []byte) (entry indexEntry, err error) {
+	rec := record{
+		key:       key,
+		operation: op,
+		parent:    db.position,
+		timestamp: time.Now().UnixNano(),
+		oldRecPos: db.index[key].recOffset,
+	}
+	buff, valStart, err := db.codec.encode(rec, value, 0)
+	if err != nil {
+		return indexEntry{}, err
+	}
+
+	pos, err := db.log.Seek(0, io.SeekEnd)
+	if err != nil {
+		return indexEntry{}, err
+	}
+
+	success := false
+	defer func() {
+		if !success {
+			err = errors.Join(err, db.log.Truncate(pos))
+		}
+	}()
+
+	_, err = db.log.Write(buff)
+	if err != nil {
+		return indexEntry{}, err
+	}
+	err = db.log.Sync()
+	if err != nil {
+		return indexEntry{}, err
+	}
+
+	success = true
+	db.position = pos
+	return indexEntry{offset: pos + valStart, size: uint32(len(value)), recOffset: pos}, nil
+}
+
 func (db *Database) Put(key string, value []byte) error {
 	db.mutex.Lock()
 	defer db.mutex.Unlock()
 
-	offset, pos, err := db.codec.encode(db.log, key, value, opInsert, 0, db.position, time.Now().UnixNano())
+	entry, err := db.appendRecord(opInsert, key, value)
 	if err != nil {
 		return err
 	}
-	err = db.log.Sync()
-	if err != nil {
-		return err
-	}
-	db.position = pos
-	db.index[key] = indexEntry{offset: offset, size: uint32(len(value))}
+	db.index[key] = entry
 	return nil
 }
 
@@ -177,20 +214,17 @@ func (db *Database) Get(key string) ([]byte, error) {
 func (db *Database) Del(key string) error {
 	db.mutex.Lock()
 	defer db.mutex.Unlock()
+
 	_, exists := db.index[key]
 	if !exists {
 		return ErrInvalidKey
 	}
-	_, pos, err := db.codec.encode(db.log, key, nil, opDelete, 0, db.position, time.Now().UnixNano())
-	if err != nil {
-		return err
-	}
-	err = db.log.Sync()
+
+	_, err := db.appendRecord(opDelete, key, nil)
 	if err != nil {
 		return err
 	}
 	delete(db.index, key)
-	db.position = pos
 	return nil
 }
 
